@@ -28,37 +28,82 @@ describe('Phase 5: Benchmark Runner & Correctness Gate', () => {
     );
   });
 
-  it('runs paired benchmarks, computes median metrics, and writes JSON + Markdown reports', () => {
+  it('verifies complete final entry fields (value, sizeBytes, accessCount, expiresAt)', () => {
+    class MockCacheA {
+      getEntries() {
+        return [{ key: 'k1', value: 'v1', sizeBytes: 2, accessCount: 1, expiresAt: null }];
+      }
+      getStats() {
+        return { hits: 0, misses: 0, entries: 1, currentBytes: 2 };
+      }
+    }
+    class MockCacheB {
+      getEntries() {
+        return [{ key: 'k1', value: 'v1', sizeBytes: 2, accessCount: 2, expiresAt: null }];
+      }
+      getStats() {
+        return { hits: 0, misses: 0, entries: 1, currentBytes: 2 };
+      }
+    }
+
+    assert.throws(
+      () => verifyPairEquivalence(MockCacheA, MockCacheB, [], { maxEntries: 5 }),
+      /accessCount/
+    );
+  });
+
+  it('supports multiple capacities, alternating order, small-workload batching, and consistent median-delta heap metrics', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smartcache-bench-'));
     try {
       const { report, outputFiles } = runBenchmarks({
-        operationCounts: [200],
+        capacities: [30, 100],
+        operationCounts: [1000],
         patterns: ['high-hit', 'mixed'],
-        maxEntries: 30,
-        warmupRuns: 1,
-        repetitions: 2,
+        warmupRuns: 2,
+        repetitions: 3,
+        smallWorkloadBatchCount: 4,
         outputDir: tempDir,
         writeFiles: true,
         quiet: true,
       });
 
-      assert.equal(report.comparisons.length, 6); // 1 size * 2 patterns * 3 policies
+      // 2 capacities * 1 opCount * 2 patterns * 3 policies = 12 comparisons
+      assert.equal(report.comparisons.length, 12);
+      assert.equal(report.config.alternatingOrder, true);
+      assert.deepEqual(report.config.capacities, [30, 100]);
+
       for (const comp of report.comparisons) {
         assert.equal(comp.correctnessVerified, true);
+        assert.equal(comp.batchCount, 4);
+        assert.equal(comp.measuredOpsPerSample, 4000);
+        assert.deepEqual(comp.executionOrder, [
+          'naive-first',
+          'optimized-first',
+          'naive-first',
+        ]);
+
+        assert.equal(comp.naive.rawSampleDurationsMs.length, 3);
+        assert.equal(comp.optimized.rawSampleDurationsMs.length, 3);
         assert.ok(comp.naive.medianExecutionTimeMs >= 0);
         assert.ok(comp.optimized.medianExecutionTimeMs >= 0);
-        assert.ok(comp.naive.rawDurationsMs.length === 2);
-        assert.ok(comp.optimized.rawDurationsMs.length === 2);
-        assert.ok(comp.cacheOutcome.hits + comp.cacheOutcome.misses >= 0);
+
+        // Median-delta repetition ensures After - Before === Delta
+        assert.equal(
+          comp.naive.memory.medianHeapAfterBytes - comp.naive.memory.medianHeapBeforeBytes,
+          comp.naive.memory.medianHeapDeltaBytes
+        );
+        assert.equal(
+          comp.optimized.memory.medianHeapAfterBytes - comp.optimized.memory.medianHeapBeforeBytes,
+          comp.optimized.memory.medianHeapDeltaBytes
+        );
       }
 
       assert.ok(fs.existsSync(outputFiles.jsonPath));
       assert.ok(fs.existsSync(outputFiles.mdPath));
 
-      const parsed = JSON.parse(fs.readFileSync(outputFiles.jsonPath, 'utf8'));
-      assert.equal(parsed.comparisons.length, 6);
       const md = fs.readFileSync(outputFiles.mdPath, 'utf8');
       assert.ok(md.includes('SmartCache Performance Benchmark Report'));
+      assert.ok(md.includes('Median-Delta Repetition'));
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }

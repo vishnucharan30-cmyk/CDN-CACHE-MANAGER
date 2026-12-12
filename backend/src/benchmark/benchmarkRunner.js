@@ -24,6 +24,8 @@ const __dirname = path.dirname(__filename);
 
 export const DEFAULT_OUTPUT_DIR = path.resolve(__dirname, '../../benchmarks/results');
 
+export const DEFAULT_CAPACITIES = Object.freeze([100, 500]);
+
 export const POLICY_PAIRS = Object.freeze([
   { policy: 'FIFO', NaiveClass: NaiveFIFOCache, OptimizedClass: FIFOCache },
   { policy: 'LRU', NaiveClass: NaiveLRUCache, OptimizedClass: LRUCache },
@@ -57,10 +59,17 @@ function runOperationsLoop(cache, operations) {
   }
 }
 
+function valuesEqual(a, b) {
+  if (Buffer.isBuffer(a) && Buffer.isBuffer(b)) {
+    return a.equals(b);
+  }
+  return a === b;
+}
+
 /**
  * Correctness gate: executes the full operation sequence on both naive and
  * optimized implementations using a shared deterministic clock and verifies
- * identical return values, statistics, and final entry keys/ordering.
+ * identical return values, statistics, and complete final entry details.
  */
 export function verifyPairEquivalence(NaiveClass, OptimizedClass, operations, cacheConfig) {
   const fixedClock = () => 1_700_000_000_000;
@@ -82,7 +91,7 @@ export function verifyPairEquivalence(NaiveClass, OptimizedClass, operations, ca
       oRes = optimized.delete(op.key);
     }
 
-    if (nRes !== oRes) {
+    if (!valuesEqual(nRes, oRes)) {
       throw new Error(
         `Correctness validation failed at op #${i} (${op.type} ${op.key}): naive=${String(nRes)} optimized=${String(oRes)}`
       );
@@ -91,8 +100,7 @@ export function verifyPairEquivalence(NaiveClass, OptimizedClass, operations, ca
 
   const nStats = naive.getStats();
   const oStats = optimized.getStats();
-  const statsKeys = Object.keys(oStats);
-  for (const k of statsKeys) {
+  for (const k of Object.keys(oStats)) {
     if (nStats[k] !== oStats[k]) {
       throw new Error(
         `Correctness validation failed on stats.${k}: naive=${nStats[k]} optimized=${oStats[k]}`
@@ -100,17 +108,45 @@ export function verifyPairEquivalence(NaiveClass, OptimizedClass, operations, ca
     }
   }
 
-  const nKeys = naive.getEntries().map((e) => e.key);
-  const oKeys = optimized.getEntries().map((e) => e.key);
-  if (nKeys.length !== oKeys.length) {
+  const nEntries = naive.getEntries();
+  const oEntries = optimized.getEntries();
+  if (nEntries.length !== oEntries.length) {
     throw new Error(
-      `Correctness validation failed on final entry count: naive=${nKeys.length} optimized=${oKeys.length}`
+      `Correctness validation failed on final entry count: naive=${nEntries.length} optimized=${oEntries.length}`
     );
   }
-  for (let i = 0; i < oKeys.length; i += 1) {
-    if (nKeys[i] !== oKeys[i]) {
+
+  for (let i = 0; i < oEntries.length; i += 1) {
+    const ne = nEntries[i];
+    const oe = oEntries[i];
+    if (ne.key !== oe.key) {
       throw new Error(
-        `Correctness validation failed on entry order at index ${i}: naive=${nKeys[i]} optimized=${oKeys[i]}`
+        `Correctness validation failed on entry key at index ${i}: naive=${ne.key} optimized=${oe.key}`
+      );
+    }
+    if (!valuesEqual(ne.value, oe.value)) {
+      throw new Error(
+        `Correctness validation failed on entry value for key "${oe.key}" at index ${i}`
+      );
+    }
+    if (ne.sizeBytes !== oe.sizeBytes) {
+      throw new Error(
+        `Correctness validation failed on sizeBytes for key "${oe.key}": naive=${ne.sizeBytes} optimized=${oe.sizeBytes}`
+      );
+    }
+    if (ne.accessCount !== oe.accessCount) {
+      throw new Error(
+        `Correctness validation failed on accessCount for key "${oe.key}": naive=${ne.accessCount} optimized=${oe.accessCount}`
+      );
+    }
+    if ((ne.freq ?? null) !== (oe.freq ?? null)) {
+      throw new Error(
+        `Correctness validation failed on freq for key "${oe.key}": naive=${ne.freq} optimized=${oe.freq}`
+      );
+    }
+    if (ne.expiresAt !== oe.expiresAt) {
+      throw new Error(
+        `Correctness validation failed on expiresAt for key "${oe.key}": naive=${ne.expiresAt} optimized=${oe.expiresAt}`
       );
     }
   }
@@ -119,72 +155,173 @@ export function verifyPairEquivalence(NaiveClass, OptimizedClass, operations, ca
 }
 
 /**
- * Warm up and measure a single cache implementation over multiple repetitions.
- * Dataset creation and cache initialization are excluded from timed execution.
+ * Resolve batch count for a given operation count so small 1,000-op workloads
+ * measure enough work per sample to minimize sub-millisecond timer jitter.
  */
-export function measureImplementation(
-  CacheClass,
-  operations,
-  cacheConfig,
-  { warmupRuns = 2, repetitions = 5 } = {}
-) {
-  const fixedClock = () => 1_700_000_000_000;
-  const opCount = operations.length;
+export function resolveBatchCount(operationCount, smallWorkloadBatchCount = 10) {
+  return operationCount <= DATASET_SIZES.small ? smallWorkloadBatchCount : 1;
+}
 
-  // Warmup phase (results discarded)
-  for (let w = 0; w < warmupRuns; w += 1) {
-    const warmupCache = new CacheClass({ ...cacheConfig, now: fixedClock });
-    runOperationsLoop(warmupCache, operations);
+/**
+ * Execute one measured sample (possibly batched across `batchCount` independent
+ * fresh cache instances). All cache constructors run before `performance.now()`.
+ */
+function executeTimedSample(CacheClass, operations, cacheConfig, batchCount, fixedClock) {
+  if (typeof globalThis.gc === 'function') {
+    globalThis.gc();
   }
 
-  const durationsMs = [];
-  const heapBeforeList = [];
-  const heapAfterList = [];
-  const heapDeltaList = [];
-
-  for (let r = 0; r < repetitions; r += 1) {
-    if (typeof globalThis.gc === 'function') {
-      globalThis.gc();
-    }
-
-    const cache = new CacheClass({ ...cacheConfig, now: fixedClock });
-    const heapBefore = process.memoryUsage().heapUsed;
-
-    const start = performance.now();
-    runOperationsLoop(cache, operations);
-    const end = performance.now();
-
-    const heapAfter = process.memoryUsage().heapUsed;
-    // Keep cache live through heapAfter measurement by reading size
-    if (cache.size < 0) {
-      throw new Error('Unreachable negative cache size');
-    }
-
-    durationsMs.push(end - start);
-    heapBeforeList.push(heapBefore);
-    heapAfterList.push(heapAfter);
-    heapDeltaList.push(heapAfter - heapBefore);
+  const caches = new Array(batchCount);
+  for (let b = 0; b < batchCount; b += 1) {
+    caches[b] = new CacheClass({ ...cacheConfig, now: fixedClock });
   }
 
-  const medianMs = median(durationsMs);
-  const medianAvgOpMs = medianMs / opCount;
-  const medianOpsPerSec = medianMs > 0 ? (opCount / medianMs) * 1000 : 0;
+  const heapBefore = process.memoryUsage().heapUsed;
+  const start = performance.now();
+
+  for (let b = 0; b < batchCount; b += 1) {
+    runOperationsLoop(caches[b], operations);
+  }
+
+  const end = performance.now();
+  const heapAfter = process.memoryUsage().heapUsed;
+
+  // Keep all batched cache instances live until after heapAfter sampling
+  let totalEntries = 0;
+  for (let b = 0; b < batchCount; b += 1) {
+    totalEntries += caches[b].size;
+  }
+  if (totalEntries < 0) {
+    throw new Error('Unreachable negative entry count');
+  }
 
   return {
-    medianExecutionTimeMs: Number(medianMs.toFixed(4)),
-    meanExecutionTimeMs: Number(mean(durationsMs).toFixed(4)),
-    minExecutionTimeMs: Number(Math.min(...durationsMs).toFixed(4)),
-    maxExecutionTimeMs: Number(Math.max(...durationsMs).toFixed(4)),
-    medianAvgOperationTimeMs: Number(medianAvgOpMs.toFixed(7)),
-    medianOpsPerSecond: Number(medianOpsPerSec.toFixed(2)),
-    rawDurationsMs: durationsMs.map((d) => Number(d.toFixed(4))),
-    memory: {
-      medianHeapBeforeBytes: Math.round(median(heapBeforeList)),
-      medianHeapAfterBytes: Math.round(median(heapAfterList)),
-      medianHeapDeltaBytes: Math.round(median(heapDeltaList)),
-      approximateNote:
-        'Approximate V8 heapUsed measurement; reflects JIT allocations and GC timing in addition to cache entries.',
+    durationMs: end - start,
+    heapBeforeBytes: heapBefore,
+    heapAfterBytes: heapAfter,
+    heapDeltaBytes: heapAfter - heapBefore,
+  };
+}
+
+function summarizeSamples(samples, operationCount, batchCount) {
+  const durations = samples.map((s) => s.durationMs);
+  const rawMedianSampleMs = median(durations);
+  const rawMeanSampleMs = mean(durations);
+  const measuredOpsPerSample = operationCount * batchCount;
+
+  const rawMedianSingleRunMs = rawMedianSampleMs / batchCount;
+  const rawAvgOpMs = rawMedianSampleMs / measuredOpsPerSample;
+  const rawOpsPerSec = rawMedianSampleMs > 0 ? (measuredOpsPerSample / rawMedianSampleMs) * 1000 : 0;
+
+  // Select the median per-run heap delta so Before, After, and Delta remain consistent
+  const sortedByDelta = [...samples].sort((a, b) => a.heapDeltaBytes - b.heapDeltaBytes);
+  const mid = Math.floor(sortedByDelta.length / 2);
+  let medianHeapBefore;
+  let medianHeapAfter;
+  let medianHeapDelta;
+
+  if (sortedByDelta.length % 2 === 1) {
+    medianHeapBefore = sortedByDelta[mid].heapBeforeBytes;
+    medianHeapAfter = sortedByDelta[mid].heapAfterBytes;
+    medianHeapDelta = sortedByDelta[mid].heapDeltaBytes;
+  } else {
+    const low = sortedByDelta[mid - 1];
+    const high = sortedByDelta[mid];
+    medianHeapBefore = (low.heapBeforeBytes + high.heapBeforeBytes) / 2;
+    medianHeapAfter = (low.heapAfterBytes + high.heapAfterBytes) / 2;
+    medianHeapDelta = (low.heapDeltaBytes + high.heapDeltaBytes) / 2;
+  }
+
+  return {
+    rawMedianSampleMs,
+    rawMedianSingleRunMs,
+    metrics: {
+      batchCount,
+      measuredOpsPerSample,
+      medianSampleTimeMs: Number(rawMedianSampleMs.toFixed(4)),
+      medianExecutionTimeMs: Number(rawMedianSingleRunMs.toFixed(4)),
+      meanExecutionTimeMs: Number((rawMeanSampleMs / batchCount).toFixed(4)),
+      minExecutionTimeMs: Number((Math.min(...durations) / batchCount).toFixed(4)),
+      maxExecutionTimeMs: Number((Math.max(...durations) / batchCount).toFixed(4)),
+      medianAvgOperationTimeMs: Number(rawAvgOpMs.toFixed(7)),
+      medianOpsPerSecond: Number(rawOpsPerSec.toFixed(2)),
+      rawSampleDurationsMs: durations.map((d) => Number(d.toFixed(4))),
+      memory: {
+        medianHeapBeforeBytes: Math.round(medianHeapBefore),
+        medianHeapAfterBytes: Math.round(medianHeapAfter),
+        medianHeapDeltaBytes: Math.round(medianHeapDelta),
+        perRunHeapDeltasBytes: samples.map((s) => Math.round(s.heapDeltaBytes)),
+        approximateNote:
+          'Approximate V8 heapUsed measurement across the median-delta repetition; reflects JIT allocations and GC timing in addition to cache entries.',
+      },
     },
+  };
+}
+
+/**
+ * Warm up both implementations, then run paired repetitions in alternating
+ * execution order (Naive->Opt on even indices, Opt->Naive on odd indices)
+ * with fresh cache instances per execution.
+ */
+export function measurePairedImplementations(
+  NaiveClass,
+  OptimizedClass,
+  operations,
+  cacheConfig,
+  { warmupRuns = 5, repetitions = 5, smallWorkloadBatchCount = 10 } = {}
+) {
+  const fixedClock = () => 1_700_000_000_000;
+  const operationCount = operations.length;
+  const batchCount = resolveBatchCount(operationCount, smallWorkloadBatchCount);
+
+  // Interleaved warmup passes (results discarded)
+  for (let w = 0; w < warmupRuns; w += 1) {
+    const nWarm = new NaiveClass({ ...cacheConfig, now: fixedClock });
+    runOperationsLoop(nWarm, operations);
+    const oWarm = new OptimizedClass({ ...cacheConfig, now: fixedClock });
+    runOperationsLoop(oWarm, operations);
+  }
+
+  const naiveSamples = [];
+  const optimizedSamples = [];
+  const executionOrder = [];
+
+  for (let r = 0; r < repetitions; r += 1) {
+    if (r % 2 === 0) {
+      executionOrder.push('naive-first');
+      naiveSamples.push(
+        executeTimedSample(NaiveClass, operations, cacheConfig, batchCount, fixedClock)
+      );
+      optimizedSamples.push(
+        executeTimedSample(OptimizedClass, operations, cacheConfig, batchCount, fixedClock)
+      );
+    } else {
+      executionOrder.push('optimized-first');
+      optimizedSamples.push(
+        executeTimedSample(OptimizedClass, operations, cacheConfig, batchCount, fixedClock)
+      );
+      naiveSamples.push(
+        executeTimedSample(NaiveClass, operations, cacheConfig, batchCount, fixedClock)
+      );
+    }
+  }
+
+  const naiveSummary = summarizeSamples(naiveSamples, operationCount, batchCount);
+  const optimizedSummary = summarizeSamples(optimizedSamples, operationCount, batchCount);
+
+  // Compute speedup from unrounded medians and round only for output
+  const rawSpeedup =
+    optimizedSummary.rawMedianSingleRunMs > 0
+      ? naiveSummary.rawMedianSingleRunMs / optimizedSummary.rawMedianSingleRunMs
+      : 0;
+
+  return {
+    naive: naiveSummary.metrics,
+    optimized: optimizedSummary.metrics,
+    speedupFactor: Number(rawSpeedup.toFixed(2)),
+    executionOrder,
+    batchCount,
+    measuredOpsPerSample: operationCount * batchCount,
   };
 }
 
@@ -203,96 +340,98 @@ function collectEnvironmentInfo() {
 }
 
 /**
- * Run the full SmartCache benchmark matrix across operation counts, workloads, and policies.
+ * Run the full SmartCache benchmark matrix across capacities, operation counts,
+ * workloads, and policies.
  */
 export function runBenchmarks({
+  capacities = DEFAULT_CAPACITIES,
   operationCounts = [DATASET_SIZES.small, DATASET_SIZES.medium, DATASET_SIZES.large],
   patterns = WORKLOAD_PATTERNS,
-  maxEntries = 500,
   seed = DEFAULT_SEED,
-  warmupRuns = 2,
+  warmupRuns = 5,
   repetitions = 5,
+  smallWorkloadBatchCount = 10,
   payloadBytes = 64,
   outputDir = DEFAULT_OUTPUT_DIR,
   writeFiles = true,
   quiet = false,
 } = {}) {
-  const cacheConfig = {
-    maxEntries,
-    maxBytes: Infinity,
-    defaultTtlMs: null,
-  };
-
   const comparisons = [];
 
-  for (const operationCount of operationCounts) {
-    for (let pIdx = 0; pIdx < patterns.length; pIdx += 1) {
-      const pattern = patterns[pIdx];
-      const datasetSeed = (seed + operationCount + pIdx * 101) | 0;
+  for (const maxEntries of capacities) {
+    const cacheConfig = {
+      maxEntries,
+      maxBytes: Infinity,
+      defaultTtlMs: null,
+    };
 
-      // Setup phase excluded from all timed measurements
-      const { metadata, operations } = generateDataset({
-        pattern,
-        operationCount,
-        seed: datasetSeed,
-        capacityHint: maxEntries,
-        payloadBytes,
-      });
+    for (const operationCount of operationCounts) {
+      for (let pIdx = 0; pIdx < patterns.length; pIdx += 1) {
+        const pattern = patterns[pIdx];
+        const datasetSeed = (seed + maxEntries * 17 + operationCount + pIdx * 101) | 0;
 
-      for (const { policy, NaiveClass, OptimizedClass } of POLICY_PAIRS) {
-        if (!quiet) {
-          console.log(
-            `Validating & benchmarking ${policy} | workload=${pattern} | ops=${operationCount}...`
-          );
-        }
-
-        // Gate: verify 100% behavioral equivalence before recording any timing
-        const verifiedStats = verifyPairEquivalence(
-          NaiveClass,
-          OptimizedClass,
-          operations,
-          cacheConfig
-        );
-
-        const naiveMetrics = measureImplementation(NaiveClass, operations, cacheConfig, {
-          warmupRuns,
-          repetitions,
-        });
-        const optimizedMetrics = measureImplementation(OptimizedClass, operations, cacheConfig, {
-          warmupRuns,
-          repetitions,
-        });
-
-        const speedupFactor =
-          optimizedMetrics.medianExecutionTimeMs > 0
-            ? Number(
-                (
-                  naiveMetrics.medianExecutionTimeMs / optimizedMetrics.medianExecutionTimeMs
-                ).toFixed(2)
-              )
-            : 0;
-
-        comparisons.push({
-          operationCount,
+        // Setup phase excluded from all timed measurements
+        const { metadata, operations } = generateDataset({
           pattern,
-          policy,
-          datasetSeed,
-          correctnessVerified: true,
-          datasetCounts: metadata.counts,
-          uniqueKeyCount: metadata.uniqueKeyCount,
-          naive: naiveMetrics,
-          optimized: optimizedMetrics,
-          speedupFactor,
-          cacheOutcome: {
-            hits: verifiedStats.hits,
-            misses: verifiedStats.misses,
-            hitRate: Number(verifiedStats.hitRate.toFixed(4)),
-            missRate: Number(verifiedStats.missRate.toFixed(4)),
-            evictions: verifiedStats.evictions,
-            finalCacheSize: verifiedStats.entries,
-            finalBytes: verifiedStats.currentBytes,
-          },
+          operationCount,
+          seed: datasetSeed,
+          capacityHint: maxEntries,
+          payloadBytes,
         });
+
+        for (const { policy, NaiveClass, OptimizedClass } of POLICY_PAIRS) {
+          if (!quiet) {
+            console.log(
+              `Validating & benchmarking cap=${maxEntries} | ${policy} | workload=${pattern} | ops=${operationCount}...`
+            );
+          }
+
+          // Gate: verify 100% behavioral equivalence before recording any timing
+          const verifiedStats = verifyPairEquivalence(
+            NaiveClass,
+            OptimizedClass,
+            operations,
+            cacheConfig
+          );
+
+          const paired = measurePairedImplementations(
+            NaiveClass,
+            OptimizedClass,
+            operations,
+            cacheConfig,
+            {
+              warmupRuns,
+              repetitions,
+              smallWorkloadBatchCount,
+            }
+          );
+
+          comparisons.push({
+            maxEntries,
+            operationCount,
+            batchCount: paired.batchCount,
+            measuredOpsPerSample: paired.measuredOpsPerSample,
+            pattern,
+            policy,
+            datasetSeed,
+            correctnessVerified: true,
+            executionOrder: paired.executionOrder,
+            datasetCounts: metadata.counts,
+            uniqueKeyCount: metadata.uniqueKeyCount,
+            naive: paired.naive,
+            optimized: paired.optimized,
+            speedupFactor: paired.speedupFactor,
+            cacheOutcome: {
+              hits: verifiedStats.hits,
+              misses: verifiedStats.misses,
+              hitRate: Number(verifiedStats.hitRate.toFixed(4)),
+              missRate: Number(verifiedStats.missRate.toFixed(4)),
+              evictions: verifiedStats.evictions,
+              finalCacheSize: verifiedStats.entries,
+              finalBytes: verifiedStats.currentBytes,
+            },
+          });
+        }
       }
     }
   }
@@ -301,13 +440,15 @@ export function runBenchmarks({
     generatedAt: new Date().toISOString(),
     environment: collectEnvironmentInfo(),
     config: {
-      operationCounts,
-      patterns,
+      capacities: [...capacities],
+      operationCounts: [...operationCounts],
+      patterns: [...patterns],
       policies: POLICY_PAIRS.map((p) => p.policy),
-      maxEntries,
       seed,
       warmupRuns,
       repetitions,
+      smallWorkloadBatchCount,
+      alternatingOrder: true,
       payloadBytes,
     },
     comparisons,

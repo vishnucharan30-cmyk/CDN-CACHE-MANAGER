@@ -233,14 +233,16 @@ This executes `node --expose-gc src/benchmark/benchmarkRunner.js` and saves resu
 
 ### Methodology & Runtime Considerations
 
-- **Deterministic Datasets:** `high-hit`, `high-miss`, and `mixed` workloads at `1,000`, `10,000`, and `100,000` operations (`seed = 20261212`, `maxEntries = 500`) generated prior to timing.
-- **Correctness Gate:** Every `(operationCount, workload, policy)` pair is validated for 100% return-value, statistic, and final entry-order equivalence before any timing is recorded.
-- **Fair Timing:** Dataset generation and cache initialization are excluded from `performance.now()` measurements. Each implementation runs `2` warmup passes followed by `5` measured repetitions, reporting the **median**.
-- **Approximate Memory:** `process.memoryUsage().heapUsed` is sampled before and after execution with `--expose-gc` enabled; heap deltas remain approximate due to V8 JIT allocations and GC timing.
+- **Deterministic Datasets & Capacities:** `high-hit`, `high-miss`, and `mixed` workloads at `1,000`, `10,000`, and `100,000` operations (`seed = 20261212`) across two cache capacity tiers: `100` entries and `500` entries (`54` total comparisons).
+- **Correctness Gate:** Every `(capacity, operationCount, workload, policy)` combination is validated before timing (`verifyPairEquivalence`), confirming identical return values, statistics, and complete final entry state (keys, values, sizes, access counts/frequencies, and expiration timestamps).
+- **Fair Timing & Alternating Order:** Dataset generation and cache constructors are excluded from `performance.now()` timing. Each comparison runs `5` warmup passes per implementation, followed by `5` paired repetitions in alternating order (`naive-first` / `optimized-first`), reporting the **median**.
+- **Small-Workload Batching:** `1,000`-operation workloads execute `10` independent fresh cache instances per sample (`10,000` measured operations per sample) so sub-millisecond timer jitter is minimized without reusing cache state.
+- **Speedup Precision:** Speedup ratios are calculated from unrounded median execution times and rounded only when rendering reports.
+- **Approximate Memory & Limitations:** `process.memoryUsage().heapUsed` is sampled before and after each repetition with `--expose-gc` enabled, reporting `heapBefore`, `heapAfter`, and `heapDelta` from the median-delta repetition. Heap values are approximate (reflecting V8 JIT allocations, batch instance count, and GC activity during high-churn loops). Timed runs use a fixed clock (`defaultTtlMs: null`, `maxBytes: Infinity`) to isolate eviction-structure scaling; TTL and byte-limit equivalence are covered in the unit test suite (`tests/benchmark.test.js`).
 
-### Observed Summary (`maxEntries = 500`, Node `v24.19.0`, AMD Ryzen 5 7235HS)
+### Observed Summary (`capacities = [100, 500]`, Node `v24.19.0`, AMD Ryzen 5 7235HS)
 
-- At small scale (`1,000` ops with `0` evictions), constant overhead keeps naive and optimized close (`1.00x`–`3.67x`).
-- At `100,000` ops, the optimized $O(1)$ structures outperform the $O(n)$ naive scans by **13.93x–41.32x** (for example, on `100,000` `high-miss` LFU: `315.293 ms` naive vs. `7.630 ms` optimized).
-- **Policy Hit Rates:** No single policy universally dominates: `LFU` achieved the highest hit rate on `10,000` `mixed` (`69.09%`), while `LRU` achieved the highest hit rate on `100,000` `high-hit` (`83.40%`) and `100,000` `mixed` (`66.78%`). See [benchmark-report.md](backend/benchmarks/results/benchmark-report.md) for the complete tables.
+- **Small Workloads (`1,000` ops, `10x` batch):** Even at `1,000` ops, `100`-entry capacity exercises active evictions (`229–232` on `high-miss`, `24–40` on `mixed`) and optimized caches achieve `1.55x–4.42x` speedups at `100` entries (`2.10x–7.84x` at `500` entries).
+- **Capacity Scaling ($O(n)$ vs. $O(1)$):** On `100,000` `high-miss` LFU, raising capacity from `100` to `500` entries increases naive median time from `45.423 ms` to `299.231 ms` (`6.59x` slower), while optimized LFU remains nearly flat (`7.225 ms` vs. `7.637 ms`, `39.18x` speedup at `500` entries).
+- **Policy Hit Rates:** No single policy universally dominates: `LFU` led `10,000` `mixed` (`62.50%` at `100` entries, `69.09%` at `500` entries), while `LRU` led `100,000` `high-hit` (`83.20%` / `83.19%`) and `100,000` `mixed` (`61.80%` / `67.01%`). See [benchmark-report.md](backend/benchmarks/results/benchmark-report.md) for all `54` comparisons.
 
