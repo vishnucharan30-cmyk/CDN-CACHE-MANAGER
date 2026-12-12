@@ -21,10 +21,10 @@ async function requestJson(url, options = {}) {
 }
 
 export const smartcacheApi = {
-  getHealth: () => requestJson('/api/health'),
-  getStats: () => requestJson('/api/cache/stats'),
-  getEntries: () => requestJson('/api/cache/entries'),
-  getConfig: () => requestJson('/api/cache/config'),
-  getHistory: (limit = 50) => requestJson(`/api/cache/history?limit=${limit}`),
-  getBenchmarks: () => requestJson('/api/benchmarks'),
+  getHealth: (options) => requestJson('/api/health', options),
+  getStats: (options) => requestJson('/api/cache/stats', options),
+  getEntries: (options) => requestJson('/api/cache/entries', options),
+  getConfig: (options) => requestJson('/api/cache/config', options),
+  getHistory: (limit = 50, options) => requestJson(`/api/cache/history?limit=${limit}`, options),
+  getBenchmarks: (options) => requestJson('/api/benchmarks', options),
 };

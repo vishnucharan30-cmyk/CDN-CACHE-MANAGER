@@ -22,29 +22,34 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    let timerId = null;
+    let controller = null;
 
-    const loadHealth = () => {
-      smartcacheApi
-        .getHealth()
-        .then((data) => {
-          if (active) {
-            setHealth(data);
-            setHealthError('');
-          }
-        })
-        .catch((err) => {
-          if (active) {
-            setHealth(null);
-            setHealthError(err.message);
-          }
-        });
+    const pollHealth = async () => {
+      controller = new AbortController();
+      try {
+        const data = await smartcacheApi.getHealth({ signal: controller.signal });
+        if (active) {
+          setHealth(data);
+          setHealthError('');
+        }
+      } catch (err) {
+        if (active && err.name !== 'AbortError') {
+          setHealth(null);
+          setHealthError(err.message || 'Backend unreachable');
+        }
+      } finally {
+        if (active) {
+          timerId = setTimeout(pollHealth, 10000);
+        }
+      }
     };
 
-    loadHealth();
-    const timer = setInterval(loadHealth, 10000);
+    pollHealth();
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timerId) clearTimeout(timerId);
+      if (controller) controller.abort();
     };
   }, []);
 
