@@ -1,0 +1,13 @@
+{
+  "policy": "LRU",
+  "maxEntries": 100,
+  "maxBytes": 10485760,
+  "defaultTtlMs": 60000,
+  "requestTimeoutMs": 5000,
+  "maxResponseSizeBytes": 5242880,
+  "allowLocalhostInDev": true,
+  "allowedOrigins": [
+    "http://localhost:5001",
+    "http://127.0.0.1:5001"
+  ]
+}

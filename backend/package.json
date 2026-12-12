@@ -4,10 +4,13 @@
   "description": "SmartCache - Smart CDN Cache Management System (Core Algorithms & Reverse Proxy)",
   "type": "module",
   "scripts": {
+    "start": "node src/server.js",
+    "origin": "node src/origin/mockOriginServer.js",
     "test": "node --test tests/*.test.js",
     "test:fifo": "node --test tests/fifo.test.js",
     "test:lru": "node --test tests/lru.test.js",
-    "test:lfu": "node --test tests/lfu.test.js"
+    "test:lfu": "node --test tests/lfu.test.js",
+    "test:proxy": "node --test tests/proxy.test.js"
   },
   "keywords": [
     "cdn",
@@ -17,5 +20,8 @@
     "lfu",
     "reverse-proxy"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.3.0"
+  }
 }
