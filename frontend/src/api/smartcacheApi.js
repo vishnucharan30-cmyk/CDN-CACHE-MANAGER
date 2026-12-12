@@ -1,9 +1,13 @@
 /**
- * Centralized API client for communicating with the SmartCache Express backend
- * through the Vite dev proxy (/api -> http://localhost:4000).
+ * Centralized API client for communicating with the SmartCache Express backend.
+ * Uses relative /api paths in Vite development (proxied to localhost:4000),
+ * or VITE_API_BASE_URL when deployed separately in production.
  */
 
-async function requestJson(url, options = {}) {
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+async function requestJson(path, options = {}) {
+  const url = `${API_BASE}${path}`;
   const response = await fetch(url, options);
   const contentType = response.headers.get('content-type') || '';
   const data = contentType.includes('application/json')

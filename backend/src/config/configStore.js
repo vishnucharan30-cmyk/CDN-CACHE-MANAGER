@@ -149,6 +149,14 @@ export class ConfigStore {
       const parsed = JSON.parse(raw);
       base = validateConfigPatch(parsed, base);
     }
+    if (process.env.ALLOWED_ORIGINS && !initialConfig?.allowedOrigins) {
+      const envOrigins = process.env.ALLOWED_ORIGINS.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (envOrigins.length > 0) {
+        base = validateConfigPatch({ allowedOrigins: envOrigins }, base);
+      }
+    }
     if (initialConfig) {
       base = validateConfigPatch(initialConfig, base);
     }

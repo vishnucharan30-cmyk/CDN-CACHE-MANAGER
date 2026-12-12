@@ -121,4 +121,29 @@ describe('Phase 2 Dashboard Backend Support APIs', () => {
     const limited = await (await fetch(`${proxyBaseUrl}/api/cache/history?limit=2`)).json();
     assert.equal(limited.count, 2);
   });
+
+  it('supports optional CORS_ORIGIN allowlist for split frontend/backend deployments', async () => {
+    const { app } = createApp({
+      persistConfig: false,
+      corsOrigin: 'https://dashboard.example.com',
+    });
+    const srv = await startServer(app);
+    try {
+      const allowedRes = await fetch(`${srv.baseUrl}/api/health`, {
+        headers: { Origin: 'https://dashboard.example.com' },
+      });
+      assert.equal(allowedRes.status, 200);
+      assert.equal(
+        allowedRes.headers.get('access-control-allow-origin'),
+        'https://dashboard.example.com'
+      );
+
+      const disallowedRes = await fetch(`${srv.baseUrl}/api/health`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      assert.equal(disallowedRes.headers.get('access-control-allow-origin'), null);
+    } finally {
+      await closeServer(srv.server);
+    }
+  });
 });
