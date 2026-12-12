@@ -24,7 +24,22 @@ export const smartcacheApi = {
   getHealth: (options) => requestJson('/api/health', options),
   getStats: (options) => requestJson('/api/cache/stats', options),
   getEntries: (options) => requestJson('/api/cache/entries', options),
+  getPolicy: (options) => requestJson('/api/cache/policy', options),
+  setPolicy: (policy, options = {}) =>
+    requestJson('/api/cache/policy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ policy }),
+      ...options,
+    }),
   getConfig: (options) => requestJson('/api/cache/config', options),
+  updateConfig: (patch, options = {}) =>
+    requestJson('/api/cache/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+      ...options,
+    }),
   getHistory: (limit = 50, options) => requestJson(`/api/cache/history?limit=${limit}`, options),
   getBenchmarks: (options) => requestJson('/api/benchmarks', options),
   deleteEntry: (key, options = {}) =>

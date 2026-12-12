@@ -20,6 +20,13 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [healthError, setHealthError] = useState('');
 
+  const refreshHealth = async (signal) => {
+    const data = await smartcacheApi.getHealth({ signal });
+    setHealth(data);
+    setHealthError('');
+    return data;
+  };
+
   useEffect(() => {
     let active = true;
     let timerId = null;
@@ -62,7 +69,7 @@ export default function App() {
       health={health}
       healthError={healthError}
     >
-      <ActivePageComponent />
+      <ActivePageComponent onPolicyChange={() => refreshHealth().catch(() => {})} />
     </Layout>
   );
 }
