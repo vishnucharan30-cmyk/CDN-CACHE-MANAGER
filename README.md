@@ -205,3 +205,42 @@ curl -X PUT http://localhost:4000/api/cache/config \
   -H "Content-Type: application/json" \
   -d "{\"maxEntries\":50,\"defaultTtlMs\":30000}"
 ```
+
+---
+
+## Performance Benchmarking (Milestone 3)
+
+SmartCache includes a deterministic benchmarking suite comparing straightforward $O(n)$ array-based **naive** implementations (`NaiveFIFOCache`, `NaiveLRUCache`, `NaiveLFUCache`) against the $O(1)$ **optimized** implementations (`FIFOCache`, `LRUCache`, `LFUCache`).
+
+### Run Benchmarks
+
+```bash
+cd backend
+npm run benchmark
+```
+
+This executes `node --expose-gc src/benchmark/benchmarkRunner.js` and saves results to:
+- [backend/benchmarks/results/benchmark-results.json](backend/benchmarks/results/benchmark-results.json)
+- [backend/benchmarks/results/benchmark-report.md](backend/benchmarks/results/benchmark-report.md)
+
+### Naive vs. Optimized Approaches & Time Complexity
+
+| Policy | Naive Implementation | Naive Complexity (`get` / `put` / `delete`) | Optimized Implementation | Optimized Complexity |
+| :--- | :--- | :--- | :--- | :--- |
+| **FIFO** | Plain JS array queue (`shift` + linear scan) | $O(n)$ | `Map` + doubly-linked queue | $O(1)$ |
+| **LRU** | Plain JS array (`splice` + `push` + `shift`) | $O(n)$ | `Map` + doubly linked list | $O(1)$ |
+| **LFU** | Unsorted array (linear freq/LRU scan + `splice`) | $O(n)$ | `Map` + doubly-linked frequency buckets | $O(1)$ |
+
+### Methodology & Runtime Considerations
+
+- **Deterministic Datasets:** `high-hit`, `high-miss`, and `mixed` workloads at `1,000`, `10,000`, and `100,000` operations (`seed = 20261212`, `maxEntries = 500`) generated prior to timing.
+- **Correctness Gate:** Every `(operationCount, workload, policy)` pair is validated for 100% return-value, statistic, and final entry-order equivalence before any timing is recorded.
+- **Fair Timing:** Dataset generation and cache initialization are excluded from `performance.now()` measurements. Each implementation runs `2` warmup passes followed by `5` measured repetitions, reporting the **median**.
+- **Approximate Memory:** `process.memoryUsage().heapUsed` is sampled before and after execution with `--expose-gc` enabled; heap deltas remain approximate due to V8 JIT allocations and GC timing.
+
+### Observed Summary (`maxEntries = 500`, Node `v24.19.0`, AMD Ryzen 5 7235HS)
+
+- At small scale (`1,000` ops with `0` evictions), constant overhead keeps naive and optimized close (`1.00x`–`3.67x`).
+- At `100,000` ops, the optimized $O(1)$ structures outperform the $O(n)$ naive scans by **13.93x–41.32x** (for example, on `100,000` `high-miss` LFU: `315.293 ms` naive vs. `7.630 ms` optimized).
+- **Policy Hit Rates:** No single policy universally dominates: `LFU` achieved the highest hit rate on `10,000` `mixed` (`69.09%`), while `LRU` achieved the highest hit rate on `100,000` `high-hit` (`83.40%`) and `100,000` `mixed` (`66.78%`). See [benchmark-report.md](backend/benchmarks/results/benchmark-report.md) for the complete tables.
+
