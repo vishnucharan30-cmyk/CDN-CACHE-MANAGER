@@ -116,15 +116,22 @@ export function normalizeCacheKey(rawKey) {
  * handles policy switching and configuration updates, and records proxy-level metrics.
  */
 export class CacheManager {
-  constructor({ configStore, now = () => Date.now() }) {
+  constructor({ configStore, now = () => Date.now(), maxHistoryEntries = 100 }) {
     this.configStore = configStore;
     this._now = now;
+    this.maxHistoryEntries = maxHistoryEntries;
     this.cache = this._createCacheInstance(this.configStore.getConfig());
+    this.requestHistory = [];
+    this._historySeq = 0;
     this.proxyMetrics = {
       totalRequests: 0,
+      hitRequests: 0,
+      missRequests: 0,
       bypassedRequests: 0,
       bandwidthSavedBytes: 0,
       totalLatencyMs: 0,
+      hitTotalLatencyMs: 0,
+      missTotalLatencyMs: 0,
       policySwitches: 0,
     };
   }
@@ -234,6 +241,48 @@ export class CacheManager {
   }
 
   /**
+   * Record a completed proxy request for HIT/MISS latency tracking and bounded history.
+   * Only validated URLs and safe metadata are stored (never auth headers or cookies).
+   */
+  recordProxyRequest({
+    url,
+    statusCode,
+    cacheStatus,
+    policy,
+    latencyMs,
+    sizeBytes = 0,
+    bypassed = false,
+  }) {
+    this.proxyMetrics.totalRequests += 1;
+    this.proxyMetrics.totalLatencyMs += latencyMs;
+
+    if (cacheStatus === 'HIT') {
+      this.proxyMetrics.hitRequests += 1;
+      this.proxyMetrics.hitTotalLatencyMs += latencyMs;
+    } else {
+      this.proxyMetrics.missRequests += 1;
+      this.proxyMetrics.missTotalLatencyMs += latencyMs;
+    }
+
+    this._historySeq += 1;
+    this.requestHistory.push({
+      id: this._historySeq,
+      timestamp: this._now(),
+      url,
+      statusCode,
+      cacheStatus,
+      policy,
+      latencyMs: Number(latencyMs.toFixed(3)),
+      sizeBytes,
+      bypassed,
+    });
+
+    if (this.requestHistory.length > this.maxHistoryEntries) {
+      this.requestHistory.shift();
+    }
+  }
+
+  /**
    * Switch the active eviction policy (FIFO, LRU, or LFU).
    * Switching policies clears existing entries because each algorithm maintains
    * incompatible internal ordering structures (insertion queue vs MRU list vs frequency buckets).
@@ -326,11 +375,17 @@ export class CacheManager {
     const entriesRemoved = this.cache.size;
     this.cache.clear({ resetStats });
     if (resetStats) {
+      this.requestHistory = [];
+      this._historySeq = 0;
       this.proxyMetrics = {
         totalRequests: 0,
+        hitRequests: 0,
+        missRequests: 0,
         bypassedRequests: 0,
         bandwidthSavedBytes: 0,
         totalLatencyMs: 0,
+        hitTotalLatencyMs: 0,
+        missTotalLatencyMs: 0,
         policySwitches: 0,
       };
     }
@@ -343,6 +398,14 @@ export class CacheManager {
       this.proxyMetrics.totalRequests > 0
         ? this.proxyMetrics.totalLatencyMs / this.proxyMetrics.totalRequests
         : 0;
+    const hitAvgLatency =
+      this.proxyMetrics.hitRequests > 0
+        ? this.proxyMetrics.hitTotalLatencyMs / this.proxyMetrics.hitRequests
+        : 0;
+    const missAvgLatency =
+      this.proxyMetrics.missRequests > 0
+        ? this.proxyMetrics.missTotalLatencyMs / this.proxyMetrics.missRequests
+        : 0;
 
     return {
       ...cacheStats,
@@ -350,7 +413,24 @@ export class CacheManager {
       bypassedRequests: this.proxyMetrics.bypassedRequests,
       bandwidthSavedBytes: this.proxyMetrics.bandwidthSavedBytes,
       averageLatencyMs: Number(avgLatency.toFixed(3)),
+      hitAverageLatencyMs: Number(hitAvgLatency.toFixed(3)),
+      missAverageLatencyMs: Number(missAvgLatency.toFixed(3)),
       policySwitches: this.proxyMetrics.policySwitches,
+    };
+  }
+
+  getHistory(limit = this.maxHistoryEntries) {
+    const clampedLimit = Math.max(1, Math.min(this.maxHistoryEntries, limit));
+    const slice = this.requestHistory.slice(-clampedLimit);
+    const stats = this.getStats();
+    return {
+      count: slice.length,
+      maxHistoryEntries: this.maxHistoryEntries,
+      policy: this.getActivePolicy(),
+      averageLatencyMs: stats.averageLatencyMs,
+      hitAverageLatencyMs: stats.hitAverageLatencyMs,
+      missAverageLatencyMs: stats.missAverageLatencyMs,
+      history: slice,
     };
   }
 

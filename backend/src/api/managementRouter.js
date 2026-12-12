@@ -1,7 +1,21 @@
 import express from 'express';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SUPPORTED_POLICIES } from '../config/configStore.js';
 
-export function createManagementRouter({ cacheManager, configStore }) {
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_BENCHMARK_RESULTS_PATH = path.resolve(
+  __dirname,
+  '../../benchmarks/results/benchmark-results.json'
+);
+
+export function createManagementRouter({
+  cacheManager,
+  configStore,
+  benchmarkResultsPath = DEFAULT_BENCHMARK_RESULTS_PATH,
+}) {
   const router = express.Router();
 
   router.get('/health', (_req, res) => {
@@ -16,6 +30,32 @@ export function createManagementRouter({ cacheManager, configStore }) {
 
   router.get('/cache/stats', (_req, res) => {
     res.json(cacheManager.getStats());
+  });
+
+  router.get('/cache/history', (req, res) => {
+    const rawLimit = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
+    res.json(cacheManager.getHistory(limit));
+  });
+
+  router.get('/benchmarks', async (_req, res) => {
+    try {
+      const raw = await fs.readFile(benchmarkResultsPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        res.status(404).json({
+          error: 'Benchmark results not found. Run npm run benchmark first.',
+          code: 'BENCHMARK_RESULTS_NOT_FOUND',
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'Failed to read benchmark results',
+        code: 'BENCHMARK_RESULTS_INVALID',
+      });
+    }
   });
 
   router.get('/cache/entries', (_req, res) => {

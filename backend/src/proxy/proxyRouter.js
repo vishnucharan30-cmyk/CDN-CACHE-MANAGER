@@ -43,7 +43,15 @@ export function createProxyRouter({
         if (remainingTtlSeconds !== null) {
           res.setHeader('X-Cache-TTL', String(remainingTtlSeconds));
         }
-        cacheManager.recordRequestLatency(performance.now() - startMs);
+        cacheManager.recordProxyRequest({
+          url: cacheKey,
+          statusCode: entry.statusCode,
+          cacheStatus: 'HIT',
+          policy: activePolicy,
+          latencyMs: performance.now() - startMs,
+          sizeBytes: entry.sizeBytes,
+          bypassed: false,
+        });
         res.status(entry.statusCode).send(entry.body);
         return;
       }
@@ -58,7 +66,15 @@ export function createProxyRouter({
         res.setHeader('X-Cache-TTL', String(storeResult.remainingTtlSeconds));
       }
 
-      cacheManager.recordRequestLatency(performance.now() - startMs);
+      cacheManager.recordProxyRequest({
+        url: cacheKey,
+        statusCode: originResponse.statusCode,
+        cacheStatus: 'MISS',
+        policy: activePolicy,
+        latencyMs: performance.now() - startMs,
+        sizeBytes: originResponse.sizeBytes,
+        bypassed: lookup.bypassed,
+      });
       res.status(originResponse.statusCode).send(originResponse.body);
     } catch (err) {
       next(err);

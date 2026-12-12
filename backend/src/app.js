@@ -13,20 +13,22 @@ export function createApp({
   now = () => Date.now(),
   environment = process.env.NODE_ENV || 'development',
   lookupFn,
+  benchmarkResultsPath,
+  maxHistoryEntries = 100,
 } = {}) {
   const configStore = new ConfigStore({
     configPath,
     initialConfig,
     persist: persistConfig,
   });
-  const cacheManager = new CacheManager({ configStore, now });
+  const cacheManager = new CacheManager({ configStore, now, maxHistoryEntries });
   const originManager = new OriginManager({ configStore, environment });
 
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
 
-  app.use('/api', createManagementRouter({ cacheManager, configStore }));
+  app.use('/api', createManagementRouter({ cacheManager, configStore, benchmarkResultsPath }));
   app.use('/', createProxyRouter({ cacheManager, originManager, configStore, environment, lookupFn }));
 
   app.use((_req, res) => {
