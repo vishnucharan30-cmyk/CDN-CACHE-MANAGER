@@ -27,4 +27,14 @@ export const smartcacheApi = {
   getConfig: (options) => requestJson('/api/cache/config', options),
   getHistory: (limit = 50, options) => requestJson(`/api/cache/history?limit=${limit}`, options),
   getBenchmarks: (options) => requestJson('/api/benchmarks', options),
+  deleteEntry: (key, options = {}) =>
+    requestJson(`/api/cache/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+      ...options,
+    }),
+  clearCache: (resetStats = false, options = {}) =>
+    requestJson(`/api/cache${resetStats ? '?resetStats=true' : ''}`, {
+      method: 'DELETE',
+      ...options,
+    }),
 };
