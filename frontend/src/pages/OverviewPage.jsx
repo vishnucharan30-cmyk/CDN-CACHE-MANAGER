@@ -10,43 +10,10 @@ import {
   YAxis,
 } from 'recharts';
 import { smartcacheApi } from '../api/smartcacheApi';
+import { StatCard } from '../components/StatCard';
+import { formatBytes, formatUptime } from '../utils/formatters';
 
 const REFRESH_INTERVAL_MS = 5000;
-
-function formatBytes(bytes) {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function formatUptime(seconds) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '—';
-  const total = Math.floor(seconds);
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
-}
-
-function StatCard({ label, value, hint, accent = 'slate' }) {
-  const accentStyles = {
-    slate: 'border-slate-200',
-    emerald: 'border-emerald-200 bg-emerald-50/30',
-    amber: 'border-amber-200 bg-amber-50/30',
-    indigo: 'border-indigo-200 bg-indigo-50/30',
-  };
-
-  return (
-    <div className={`bg-white rounded-xl border p-4 shadow-xs ${accentStyles[accent] || accentStyles.slate}`}>
-      <div className="text-xs font-medium uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="text-2xl font-bold text-slate-900 mt-1">{value}</div>
-      {hint && <div className="text-xs text-slate-500 mt-1">{hint}</div>}
-    </div>
-  );
-}
 
 function TrafficTooltip({ active, payload }) {
   if (!active || !payload || payload.length === 0) return null;

@@ -6,6 +6,15 @@ const backendTarget = process.env.VITE_BACKEND_URL || 'http://localhost:4000';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          recharts: ['recharts'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

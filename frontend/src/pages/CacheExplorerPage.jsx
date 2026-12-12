@@ -1,33 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { smartcacheApi } from '../api/smartcacheApi';
+import { StatCard } from '../components/StatCard';
+import { formatBytes, formatTtl } from '../utils/formatters';
 
 const REFRESH_INTERVAL_MS = 5000;
-
-function formatBytes(bytes) {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return 'Unlimited';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function formatTtl(seconds) {
-  if (seconds === null || seconds === undefined) return 'No expiry';
-  if (seconds <= 0) return 'Expired';
-  if (seconds < 60) return `${seconds}s`;
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
-}
-
-function SummaryMetric({ label, value, hint }) {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-      <div className="text-xs font-medium uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="text-2xl font-bold text-slate-900 mt-1">{value}</div>
-      {hint && <div className="text-xs text-slate-500 mt-1">{hint}</div>}
-    </div>
-  );
-}
 
 export function CacheExplorerPage() {
   const [entriesData, setEntriesData] = useState(null);
@@ -173,7 +149,7 @@ export function CacheExplorerPage() {
     <div className="space-y-6">
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <SummaryMetric
+        <StatCard
           label="Total Cache Entries"
           value={loading && !entriesData ? '—' : `${totalEntries} / ${maxEntriesLabel}`}
           hint={
@@ -181,13 +157,14 @@ export function CacheExplorerPage() {
               ? `Active eviction policy: ${entriesData.policy}`
               : 'Loading entry count'
           }
+          accent="indigo"
         />
-        <SummaryMetric
+        <StatCard
           label="Current Memory Usage"
           value={loading && !stats ? '—' : formatBytes(currentBytes)}
           hint={memoryPct !== null ? `${memoryPct}% of byte limit used` : 'In-memory payload size'}
         />
-        <SummaryMetric
+        <StatCard
           label="Maximum Byte Capacity"
           value={loading && !stats ? '—' : formatBytes(maxBytes)}
           hint="Configured maxBytes storage cap"

@@ -34,8 +34,8 @@ export function Layout({ activePage, onNavigate, health, healthError, children }
       {/* Sidebar */}
       <aside
         className={`${
-          mobileMenuOpen ? 'block' : 'hidden'
-        } md:block w-full md:w-64 shrink-0 bg-slate-900 text-slate-100 flex flex-col`}
+          mobileMenuOpen ? 'flex flex-col' : 'hidden'
+        } md:flex md:flex-col w-full md:w-64 shrink-0 bg-slate-900 text-slate-100`}
       >
         <div className="hidden md:block px-6 py-5 border-b border-slate-800">
           <h1 className="text-xl font-bold tracking-tight text-white">SmartCache</h1>
